@@ -234,6 +234,20 @@ export function buildActivityFeed(
   });
 }
 
+export function canCancelExpense(
+  expense: Pick<Expense, 'createdBy'>,
+  actor: { isDemoMode: boolean; currentMemberId: string; currentUid?: string },
+): boolean {
+  if (!expense.createdBy) return false;
+  if (actor.isDemoMode) {
+    return (
+      expense.createdBy === actor.currentMemberId ||
+      Boolean(actor.currentUid && expense.createdBy === actor.currentUid)
+    );
+  }
+  return Boolean(actor.currentUid && expense.createdBy === actor.currentUid);
+}
+
 export function formatCurrency(amount: number, currencySymbol = '₹'): string {
   const abs = Math.abs(amount);
   const hasDecimals = Math.round(abs * 100) % 100 !== 0;

@@ -7,6 +7,7 @@ import { exportRecordsToCsv, formatCurrency } from '../lib/ledger';
 import {
   EXPENSE_CATEGORIES,
   type ActivityItem,
+  type Expense,
   type RoomMember,
 } from '../types/roomsplit';
 
@@ -15,6 +16,7 @@ interface HistoryViewProps {
   members: RoomMember[];
   memberMap: Map<string, RoomMember>;
   activities: ActivityItem[];
+  canCancelExpense: (expense: Expense) => boolean;
   onDeleteExpense: (expenseId: string) => Promise<void>;
 }
 
@@ -23,6 +25,7 @@ export function HistoryView({
   members,
   memberMap,
   activities,
+  canCancelExpense,
   onDeleteExpense,
 }: HistoryViewProps) {
   const [search, setSearch] = useState('');
@@ -31,6 +34,24 @@ export function HistoryView({
   const [personFilter, setPersonFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState<'all' | 'pending' | 'settled'>('all');
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [confirmCancelId, setConfirmCancelId] = useState<string | null>(null);
+  const [cancelingId, setCancelingId] = useState<string | null>(null);
+
+  const resolveCreatorName = (createdBy: string) =>
+    members.find((m) => m.uid === createdBy || m.id === createdBy)?.name ?? 'another roommate';
+
+  const handleConfirmCancel = async (expenseId: string) => {
+    setCancelingId(expenseId);
+    try {
+      await onDeleteExpense(expenseId);
+      setConfirmCancelId(null);
+      if (expandedId === expenseId) setExpandedId(null);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Could not cancel expense');
+    } finally {
+      setCancelingId(null);
+    }
+  };
 
   const availableMonths = useMemo(() => {
     const months = new Set<string>();
@@ -234,6 +255,10 @@ export function HistoryView({
                 const consumerNames = e.participantIds
                   .map((id) => memberMap.get(id)?.name ?? 'Member')
                   .join(', ');
+                const canCancel = canCancelExpense(e);
+                const creatorName = resolveCreatorName(e.createdBy);
+                const isConfirming = confirmCancelId === e.id;
+                const isCanceling = cancelingId === e.id;
 
                 return (
                   <div key={item.id} className="py-4 first:pt-1 last:pb-1 space-y-3">
@@ -245,10 +270,21 @@ export function HistoryView({
                         </p>
                       </div>
 
-                      <div className="flex items-center gap-2 shrink-0">
+                      <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
                         <span className="font-mono-num text-sm font-bold text-white">
                           {formatCurrency(e.amount, currency)}
                         </span>
+                        {canCancel && !isConfirming ? (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmCancelId(e.id)}
+                            aria-label={`Cancel expense ${e.title}`}
+                            className="min-h-[34px] px-2.5 rounded-xl inline-flex items-center gap-1 text-xs font-medium text-rose-400 hover:text-rose-300 hover:bg-rose-500/10 transition-colors cursor-pointer"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                            <span className="hidden sm:inline">Cancel</span>
+                          </button>
+                        ) : null}
                         <button
                           type="button"
                           aria-expanded={isExpanded}
@@ -261,18 +297,50 @@ export function HistoryView({
                       </div>
                     </div>
 
+                    {canCancel && isConfirming ? (
+                      <div className="rounded-xl bg-rose-500/10 border border-rose-400/25 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
+                        <p className="text-xs text-rose-200">
+                          Cancel this expense? Balances and monthly spend will update immediately.
+                        </p>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            disabled={isCanceling}
+                            onClick={() => setConfirmCancelId(null)}
+                          >
+                            Keep
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="danger"
+                            disabled={isCanceling}
+                            onClick={() => handleConfirmCancel(e.id)}
+                          >
+                            {isCanceling ? 'Cancelling...' : 'Confirm Cancel'}
+                          </Button>
+                        </div>
+                      </div>
+                    ) : null}
+
                     {isExpanded ? (
                       <div className="rounded-xl bg-white/[0.03] border border-white/[0.07] p-3.5 space-y-3">
                         <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-400">
                           <span>Exact split per consumer ({e.splits.length})</span>
-                          <button
-                            type="button"
-                            onClick={() => onDeleteExpense(e.id)}
-                            className="inline-flex items-center gap-1 text-rose-400 hover:text-rose-300 cursor-pointer"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                            <span>Delete expense</span>
-                          </button>
+                          {canCancel ? (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmCancelId(e.id)}
+                              className="inline-flex items-center gap-1 text-rose-400 hover:text-rose-300 cursor-pointer"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                              <span>Cancel expense</span>
+                            </button>
+                          ) : (
+                            <span className="text-zinc-500">
+                              Added by {creatorName} · Only the creator can cancel
+                            </span>
+                          )}
                         </div>
 
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">

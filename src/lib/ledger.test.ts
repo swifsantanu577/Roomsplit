@@ -1,9 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildActivityFeed,
   buildUpiDeepLink,
   calculateEqualSplits,
+  canCancelExpense,
   computeBalances,
+  computeMonthlySpend,
   exportRecordsToCsv,
 } from './ledger';
 import type { Expense, Loan, RoomMember, Settlement } from '../types/roomsplit';
@@ -117,6 +120,73 @@ test('partial settlement and loans combine accurately into global pairwise balan
   assert.equal(priya?.netAmount, 350);
   assert.equal(priya?.expenseNet, -250);
   assert.equal(priya?.loanNet, 600);
+});
+
+test('only the person who added an expense can cancel it, and removing adapts all calculations', () => {
+  const expByAarav: Expense = {
+    id: 'e-mistake',
+    roomId: 'r1',
+    payerMemberId: 'm2', // Even if logged with Priya as payer, Aarav added it
+    amount: 900,
+    title: 'Mistaken duplicate order',
+    category: 'Snacks',
+    date: '2026-12-16',
+    participantIds: ['m1', 'm2', 'm3'],
+    splits: calculateEqualSplits(900, ['m1', 'm2', 'm3']),
+    createdBy: 'uid-aarav',
+    createdAt: '2026-12-16T05:00:00Z',
+  };
+
+  assert.equal(
+    canCancelExpense(expByAarav, { isDemoMode: false, currentMemberId: 'm1', currentUid: 'uid-aarav' }),
+    true,
+  );
+  assert.equal(
+    canCancelExpense(expByAarav, { isDemoMode: false, currentMemberId: 'm2', currentUid: 'uid-priya' }),
+    false,
+  );
+  assert.equal(
+    canCancelExpense(
+      { createdBy: 'm2' },
+      { isDemoMode: true, currentMemberId: 'm1' },
+    ),
+    false,
+  );
+  assert.equal(
+    canCancelExpense(
+      { createdBy: 'm2' },
+      { isDemoMode: true, currentMemberId: 'm2' },
+    ),
+    true,
+  );
+
+  const baseExpense: Expense = {
+    id: 'e-keep',
+    roomId: 'r1',
+    payerMemberId: 'm1',
+    amount: 400,
+    title: 'Milk & Bread',
+    category: 'Grocery',
+    date: '2026-12-15',
+    participantIds: ['m1', 'm2'],
+    splits: calculateEqualSplits(400, ['m1', 'm2']),
+    createdBy: 'uid-aarav',
+    createdAt: '2026-12-15T10:00:00Z',
+  };
+
+  const withMistake = [expByAarav, baseExpense];
+  const beforeCancel = computeBalances(members, withMistake, [], [], 'm1');
+  assert.equal(computeMonthlySpend(withMistake, '2026-12'), 1300);
+  assert.equal(beforeCancel.netBalance, -100); // +200 from baseExpense - 300 owed to Priya on expByAarav
+
+  // After Aarav cancels expByAarav
+  const afterList = withMistake.filter((e) => e.id !== 'e-mistake');
+  const afterCancel = computeBalances(members, afterList, [], [], 'm1');
+  assert.equal(computeMonthlySpend(afterList, '2026-12'), 400);
+  assert.equal(afterCancel.netBalance, 200);
+  assert.equal(afterCancel.totalOwedToYou, 200);
+  assert.equal(afterCancel.totalYouOwe, 0);
+  assert.equal(buildActivityFeed(afterList, [], []).length, 1);
 });
 
 test('buildUpiDeepLink formats INR deep link cleanly', () => {

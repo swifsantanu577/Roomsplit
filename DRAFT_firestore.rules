@@ -220,7 +220,7 @@ service cloud.firestore {
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly(['payerMemberId', 'amount', 'title', 'category', 'date', 'photoUrl', 'participantIds', 'splits', 'updatedAt']);
         allow delete: if isVerified() && isValidId(expenseId) && isRoomMember(roomId)
-          && (existing().createdBy == request.auth.uid || get(/databases/$(database)/documents/rooms/$(roomId)).data.createdBy == request.auth.uid);
+          && existing().createdBy == request.auth.uid;
       }
 
       match /settlements/{settlementId} {

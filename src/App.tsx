@@ -49,6 +49,7 @@ import {
 import {
   buildActivityFeed,
   calculateEqualSplits,
+  canCancelExpense,
   computeBalances,
   computeMonthlySpend,
   formatCurrency,
@@ -463,7 +464,21 @@ function RoomSplitApp() {
     toast.success(`Expense saved (${formatCurrency(payload.amount, currency)})`);
   };
 
+  const canCurrentUserCancelExpense = (expense: Expense) =>
+    canCancelExpense(expense, {
+      isDemoMode,
+      currentMemberId: currentMember.id,
+      currentUid: user?.uid,
+    });
+
   const handleDeleteExpense = async (expenseId: string) => {
+    const target = expenses.find((e) => e.id === expenseId);
+    if (!target) return;
+    if (!canCurrentUserCancelExpense(target)) {
+      toast.error('Only the person who added this expense can cancel it.');
+      return;
+    }
+
     if (isDemoMode) {
       setDemoState((prev) => ({
         ...prev,
@@ -474,11 +489,11 @@ function RoomSplitApp() {
           ),
         },
       }));
-      toast.success('Expense removed');
+      toast.success('Expense cancelled — balances updated');
       return;
     }
     await deleteExpenseFromFirestore(activeRoom.id, expenseId);
-    toast.success('Expense removed');
+    toast.success('Expense cancelled — balances updated');
   };
 
   const handleConfirmUpiPayment = async (params: {
@@ -984,6 +999,8 @@ function RoomSplitApp() {
             monthlySpend={monthlySpend}
             activeLoansTotal={activeLoansTotal}
             recentActivity={activities}
+            canCancelExpense={canCurrentUserCancelExpense}
+            onDeleteExpense={handleDeleteExpense}
             onOpenPayModal={(standing) =>
               setUpiTarget({
                 mode: 'settlement',
@@ -1029,6 +1046,7 @@ function RoomSplitApp() {
             members={members}
             memberMap={memberMap}
             activities={activities}
+            canCancelExpense={canCurrentUserCancelExpense}
             onDeleteExpense={handleDeleteExpense}
           />
         ) : null}

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { motion } from 'framer-motion';
 import {
   ArrowDownLeft,
@@ -9,6 +9,7 @@ import {
   HandCoins,
   Receipt,
   Scale,
+  Trash2,
   Wallet,
 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -17,6 +18,7 @@ import { formatCurrency } from '../lib/ledger';
 import type {
   ActivityItem,
   BalanceSummary,
+  Expense,
   RoomMember,
   RoommateNetStanding,
 } from '../types/roomsplit';
@@ -31,6 +33,8 @@ interface DashboardViewProps {
   monthlySpend: number;
   activeLoansTotal: number;
   recentActivity: ActivityItem[];
+  canCancelExpense: (expense: Expense) => boolean;
+  onDeleteExpense: (expenseId: string) => Promise<void>;
   onOpenPayModal: (standing: RoommateNetStanding) => void;
   onNavigateTab: (tab: 'balances' | 'loans' | 'history' | 'room') => void;
   onOpenRoomsHub: () => void;
@@ -47,11 +51,27 @@ export function DashboardView({
   monthlySpend,
   activeLoansTotal,
   recentActivity,
+  canCancelExpense,
+  onDeleteExpense,
   onOpenPayModal,
   onNavigateTab,
   onOpenRoomsHub,
   onAddExpense,
 }: DashboardViewProps) {
+  const [confirmCancelId, setConfirmCancelId] = useState<string | null>(null);
+  const [cancelingId, setCancelingId] = useState<string | null>(null);
+
+  const handleConfirmCancel = async (expenseId: string) => {
+    setCancelingId(expenseId);
+    try {
+      await onDeleteExpense(expenseId);
+      setConfirmCancelId(null);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Could not cancel expense');
+    } finally {
+      setCancelingId(null);
+    }
+  };
   const maxFlow = Math.max(summary.totalOwedToYou, summary.totalYouOwe, 1);
   const owedToYouPct = (summary.totalOwedToYou / maxFlow) * 100;
   const youOwePct = (summary.totalYouOwe / maxFlow) * 100;
@@ -355,22 +375,65 @@ export function DashboardView({
                   const e = item.data;
                   const payer = memberMap.get(e.payerMemberId)?.name ?? 'Roommate';
                   const mySplit = e.splits.find((s) => s.memberId === currentMember.id);
+                  const canCancel = canCancelExpense(e);
+                  const isConfirming = confirmCancelId === e.id;
+                  const isCanceling = cancelingId === e.id;
+
                   return (
-                    <div key={item.id} className="py-3.5 first:pt-1 last:pb-1 flex items-start justify-between gap-3">
-                      <div className="min-w-0 space-y-1">
-                        <p className="text-sm font-semibold text-white truncate">{e.title}</p>
-                        <p className="text-xs text-zinc-400">
-                          {e.date} · {e.category} · Paid by {payer} · Split {e.participantIds.length}/{memberMap.size}
-                        </p>
+                    <div key={item.id} className="py-3.5 first:pt-1 last:pb-1 space-y-2.5">
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0 space-y-1">
+                          <p className="text-sm font-semibold text-white truncate">{e.title}</p>
+                          <p className="text-xs text-zinc-400">
+                            {e.date} · {e.category} · Paid by {payer} · Split {e.participantIds.length}/{memberMap.size}
+                          </p>
+                        </div>
+                        <div className="text-right shrink-0 flex flex-col items-end gap-1">
+                          <p className="font-mono-num text-sm font-bold text-white">
+                            {formatCurrency(e.amount, currency)}
+                          </p>
+                          <p className="font-mono-num text-[11px] text-zinc-400">
+                            {mySplit ? `Your share ${formatCurrency(mySplit.amount, currency)}` : 'Not in split'}
+                          </p>
+                          {canCancel && !isConfirming ? (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmCancelId(e.id)}
+                              aria-label={`Cancel expense ${e.title}`}
+                              className="inline-flex items-center gap-1 text-[11px] font-medium text-rose-400 hover:text-rose-300 px-2 py-0.5 rounded-lg hover:bg-rose-500/10 transition-colors cursor-pointer"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                              <span>Cancel</span>
+                            </button>
+                          ) : null}
+                        </div>
                       </div>
-                      <div className="text-right shrink-0 space-y-0.5">
-                        <p className="font-mono-num text-sm font-bold text-white">
-                          {formatCurrency(e.amount, currency)}
-                        </p>
-                        <p className="font-mono-num text-[11px] text-zinc-400">
-                          {mySplit ? `Your share ${formatCurrency(mySplit.amount, currency)}` : 'Not in split'}
-                        </p>
-                      </div>
+
+                      {canCancel && isConfirming ? (
+                        <div className="rounded-xl bg-rose-500/10 border border-rose-400/25 px-3 py-2.5 flex flex-wrap items-center justify-between gap-2">
+                          <p className="text-xs text-rose-200">
+                            Cancel this expense? Balances will recalculate immediately.
+                          </p>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              disabled={isCanceling}
+                              onClick={() => setConfirmCancelId(null)}
+                            >
+                              Keep
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="danger"
+                              disabled={isCanceling}
+                              onClick={() => handleConfirmCancel(e.id)}
+                            >
+                              {isCanceling ? 'Cancelling...' : 'Confirm Cancel'}
+                            </Button>
+                          </div>
+                        </div>
+                      ) : null}
                     </div>
                   );
                 }
