@@ -1,9 +1,11 @@
 import {
+  arrayRemove,
   arrayUnion,
   collection,
   deleteDoc,
   doc,
   getDoc,
+  getDocs,
   limit,
   onSnapshot,
   orderBy,
@@ -36,6 +38,11 @@ function toIsoDate(val: unknown): string {
   return new Date().toISOString();
 }
 
+function isTransientOfflineError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message.toLowerCase() : String(err).toLowerCase();
+  return msg.includes('offline') || msg.includes('unavailable');
+}
+
 export async function ensureUserProfile(user: User): Promise<{ activeRoomId?: string; upiId?: string }> {
   const path = `users/${user.uid}`;
   try {
@@ -60,6 +67,9 @@ export async function ensureUserProfile(user: User): Promise<{ activeRoomId?: st
       upiId: typeof data.upiId === 'string' ? data.upiId : undefined,
     };
   } catch (err) {
+    if (isTransientOfflineError(err)) {
+      return {};
+    }
     handleFirestoreError(err, OperationType.WRITE, path);
   }
 }
@@ -72,6 +82,9 @@ export async function updateActiveRoomForUser(uid: string, roomId: string): Prom
       updatedAt: serverTimestamp(),
     });
   } catch (err) {
+    if (isTransientOfflineError(err)) {
+      return;
+    }
     handleFirestoreError(err, OperationType.UPDATE, path);
   }
 }
@@ -93,19 +106,21 @@ export function subscribeUserRooms(
       if (snap.docs.length > 0 && confirmedDocs.length === 0) {
         return;
       }
-      const rooms: Room[] = confirmedDocs.map((d) => {
-        const data = d.data();
-        return {
-          id: d.id,
-          name: String(data.name ?? 'Shared Flat'),
-          currency: String(data.currency ?? '₹'),
-          inviteCode: String(data.inviteCode ?? ''),
-          photoUrl: typeof data.photoUrl === 'string' ? data.photoUrl : undefined,
-          createdBy: String(data.createdBy ?? ''),
-          memberUids: Array.isArray(data.memberUids) ? data.memberUids.map(String) : [],
-          createdAt: toIsoDate(data.createdAt),
-        };
-      });
+      const rooms: Room[] = confirmedDocs
+        .map((d) => {
+          const data = d.data();
+          return {
+            id: d.id,
+            name: String(data.name ?? 'Shared Flat'),
+            currency: String(data.currency ?? '₹'),
+            inviteCode: String(data.inviteCode ?? ''),
+            photoUrl: typeof data.photoUrl === 'string' ? data.photoUrl : undefined,
+            createdBy: String(data.createdBy ?? ''),
+            memberUids: Array.isArray(data.memberUids) ? data.memberUids.map(String) : [],
+            createdAt: toIsoDate(data.createdAt),
+          };
+        })
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
       onData(rooms);
     },
     (error) => handleFirestoreError(error, OperationType.LIST, path),
@@ -385,6 +400,48 @@ export async function removeMemberFromRoom(roomId: string, memberId: string): Pr
     await deleteDoc(doc(db, 'rooms', roomId, 'members', memberId));
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+export async function leaveRoomInFirestore(params: {
+  uid: string;
+  room: Room;
+  nextActiveRoomId?: string;
+}): Promise<void> {
+  const { uid, room, nextActiveRoomId = '' } = params;
+  const roomPath = `rooms/${room.id}`;
+
+  try {
+    // Delete member record(s) belonging to this uid while still a member of the room
+    const membersSnap = await getDocs(
+      query(collection(db, 'rooms', room.id, 'members'), where('uid', '==', uid), limit(5)),
+    );
+    const deletePromises = membersSnap.docs.map((d) => deleteDoc(d.ref));
+    if (!membersSnap.docs.some((d) => d.id === uid)) {
+      deletePromises.push(deleteDoc(doc(db, 'rooms', room.id, 'members', uid)).catch(() => undefined));
+    }
+    await Promise.all(deletePromises);
+
+    const remainingUids = room.memberUids.filter((id) => id !== uid);
+    if (remainingUids.length === 0) {
+      if (room.inviteCode) {
+        await deleteDoc(doc(db, 'roomInvites', room.inviteCode)).catch(() => undefined);
+      }
+      await deleteDoc(doc(db, 'rooms', room.id));
+    } else {
+      const updates: Record<string, unknown> = {
+        memberUids: arrayRemove(uid),
+        updatedAt: serverTimestamp(),
+      };
+      if (room.createdBy === uid) {
+        updates.createdBy = remainingUids[0];
+      }
+      await updateDoc(doc(db, 'rooms', room.id), updates);
+    }
+
+    await updateActiveRoomForUser(uid, nextActiveRoomId).catch(() => undefined);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, roomPath);
   }
 }
 

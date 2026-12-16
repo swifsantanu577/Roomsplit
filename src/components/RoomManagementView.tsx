@@ -1,6 +1,6 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
-import { Check, Copy, Link2, Plus, Settings, Trash2, UserPlus, Users } from 'lucide-react';
+import { Check, Copy, DoorOpen, Link2, LogOut, Plus, Settings, Trash2, UserPlus, Users } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button, GlassCard, Input, SelectField } from './ui/primitives';
 import { PWAInstallButton } from './PWAInstallButton';
@@ -12,10 +12,12 @@ interface RoomManagementViewProps {
   activeRoom: Room;
   members: RoomMember[];
   currentMember: RoomMember;
+  currentUid?: string;
   isDemoMode: boolean;
   onSelectRoom: (roomId: string) => void;
   onCreateRoom: (params: { name: string; currency: string }) => Promise<void>;
   onJoinRoom: (code: string) => Promise<void>;
+  onLeaveRoom: (room: Room) => Promise<void>;
   onAddMember: (params: { name: string; upiId?: string }) => Promise<void>;
   onUpdateMember: (params: { memberId: string; name: string; upiId?: string }) => Promise<void>;
   onRemoveMember: (memberId: string) => Promise<void>;
@@ -28,10 +30,12 @@ export function RoomManagementView({
   activeRoom,
   members,
   currentMember,
+  currentUid,
   isDemoMode,
   onSelectRoom,
   onCreateRoom,
   onJoinRoom,
+  onLeaveRoom,
   onAddMember,
   onUpdateMember,
   onRemoveMember,
@@ -53,6 +57,20 @@ export function RoomManagementView({
   const [newRoomName, setNewRoomName] = useState('');
   const [joinCode, setJoinCode] = useState('');
   const [copiedCode, setCopiedCode] = useState(false);
+  const [confirmLeaveRoomId, setConfirmLeaveRoomId] = useState<string | null>(null);
+  const [leavingRoomId, setLeavingRoomId] = useState<string | null>(null);
+
+  useEffect(() => {
+    setRoomName(activeRoom.name);
+    setRoomCurrency(activeRoom.currency || '₹');
+    setRoomPhoto(activeRoom.photoUrl || ROOM_COVER_ASSET);
+  }, [activeRoom.id, activeRoom.name, activeRoom.currency, activeRoom.photoUrl]);
+
+  const isCreatedByMe = (room: Room) =>
+    isDemoMode ? room.createdBy === 'demo-user' : Boolean(currentUid && room.createdBy === currentUid);
+
+  const createdCount = rooms.filter(isCreatedByMe).length;
+  const joinedCount = Math.max(0, rooms.length - createdCount);
 
   const inviteUrl = `${window.location.origin}/?join=${activeRoom.inviteCode}`;
 
@@ -113,7 +131,6 @@ export function RoomManagementView({
     try {
       await onCreateRoom({ name: newRoomName.trim(), currency: '₹' });
       setNewRoomName('');
-      toast.success('New room created');
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Failed to create room');
     }
@@ -128,7 +145,6 @@ export function RoomManagementView({
     try {
       await onJoinRoom(joinCode.trim().toUpperCase());
       setJoinCode('');
-      toast.success('Joined room');
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Could not join room');
     }
@@ -184,9 +200,61 @@ export function RoomManagementView({
                 <Link2 className="h-3.5 w-3.5" />
                 <span>Copy Invite Link</span>
               </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="bg-black/60 backdrop-blur-md border border-rose-500/30 text-rose-300 hover:text-rose-200 hover:bg-rose-500/15"
+                onClick={() =>
+                  setConfirmLeaveRoomId((prev) =>
+                    prev === activeRoom.id ? null : activeRoom.id,
+                  )
+                }
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                <span>Leave Room</span>
+              </Button>
             </div>
           </div>
         </div>
+        {confirmLeaveRoomId === activeRoom.id ? (
+          <div className="px-5 py-3.5 border-t border-rose-500/25 bg-rose-500/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <p className="text-xs text-rose-200">
+              {activeRoom.memberUids.length <= 1
+                ? `You are the only member in "${activeRoom.name}". Leaving will remove this room.`
+                : isCreatedByMe(activeRoom)
+                ? `Leave "${activeRoom.name}"? Ownership will transfer to another member in this room.`
+                : `Leave "${activeRoom.name}"? You can rejoin anytime using code ${activeRoom.inviteCode}.`}
+            </p>
+            <div className="flex items-center gap-2 shrink-0">
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => setConfirmLeaveRoomId(null)}
+                disabled={leavingRoomId === activeRoom.id}
+              >
+                Cancel
+              </Button>
+              <Button
+                size="sm"
+                variant="danger"
+                disabled={leavingRoomId === activeRoom.id}
+                onClick={async () => {
+                  setLeavingRoomId(activeRoom.id);
+                  try {
+                    await onLeaveRoom(activeRoom);
+                    setConfirmLeaveRoomId(null);
+                  } catch (err) {
+                    toast.error(err instanceof Error ? err.message : 'Failed to leave room');
+                  } finally {
+                    setLeavingRoomId(null);
+                  }
+                }}
+              >
+                {leavingRoomId === activeRoom.id ? 'Leaving...' : 'Confirm Leave'}
+              </Button>
+            </div>
+          </div>
+        ) : null}
       </GlassCard>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
@@ -341,31 +409,99 @@ export function RoomManagementView({
         {/* Room Switcher + Create/Join + Settings */}
         <div className="lg:col-span-5 space-y-5">
           <GlassCard className="p-5 sm:p-6 space-y-4">
-            <h2 className="font-display text-base font-bold text-white">Your Rooms ({rooms.length})</h2>
+            <div className="space-y-0.5">
+              <h2 className="font-display text-base font-bold text-white">Your Rooms ({rooms.length})</h2>
+              <p className="text-xs text-zinc-400">
+                {createdCount} created by you · {joinedCount} joined
+              </p>
+            </div>
             <div className="space-y-2">
               {rooms.map((r) => {
                 const isActive = r.id === activeRoom.id;
+                const owner = isCreatedByMe(r);
+                const confirming = confirmLeaveRoomId === r.id;
                 return (
-                  <button
+                  <div
                     key={r.id}
-                    type="button"
-                    onClick={() => onSelectRoom(r.id)}
-                    className={`w-full min-h-[48px] px-3.5 py-2.5 rounded-xl border flex items-center justify-between text-left transition-colors cursor-pointer ${
+                    className={`rounded-xl border p-3 transition-colors space-y-2.5 ${
                       isActive
                         ? 'bg-teal-500/12 border-teal-400/50 text-white'
-                        : 'bg-white/[0.02] border-white/[0.08] text-zinc-300 hover:bg-white/[0.05]'
+                        : 'bg-white/[0.02] border-white/[0.08] text-zinc-300'
                     }`}
                   >
-                    <div className="min-w-0">
-                      <p className="text-sm font-semibold truncate">{r.name}</p>
-                      <p className="text-xs text-zinc-400 font-mono-num">
-                        Code: {r.inviteCode} · {r.currency}
-                      </p>
+                    <div className="flex items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => onSelectRoom(r.id)}
+                        className="min-w-0 flex-1 text-left cursor-pointer"
+                      >
+                        <p className="text-sm font-semibold truncate text-white">{r.name}</p>
+                        <p className="text-xs text-zinc-400 font-mono-num truncate">
+                          {owner ? 'Created' : 'Joined'} · Code {r.inviteCode} · {r.currency}
+                        </p>
+                      </button>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {isActive ? (
+                          <span className="text-xs font-semibold text-teal-300 px-1.5">Active</span>
+                        ) : (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="secondary"
+                            onClick={() => onSelectRoom(r.id)}
+                          >
+                            <DoorOpen className="h-3.5 w-3.5" />
+                            <span>Enter</span>
+                          </Button>
+                        )}
+                        <button
+                          type="button"
+                          aria-label={`Leave ${r.name}`}
+                          onClick={() => setConfirmLeaveRoomId(confirming ? null : r.id)}
+                          className="min-h-[34px] min-w-[34px] rounded-lg flex items-center justify-center text-zinc-400 hover:text-rose-400 hover:bg-rose-500/10 cursor-pointer"
+                        >
+                          <LogOut className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
                     </div>
-                    {isActive ? (
-                      <span className="text-xs font-semibold text-teal-300 shrink-0">Active</span>
+
+                    {confirming ? (
+                      <div className="pt-2 border-t border-rose-500/20 flex items-center justify-between gap-2">
+                        <span className="text-[11px] text-rose-200">
+                          {r.memberUids.length <= 1 ? 'Remove this room?' : 'Leave this room?'}
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => setConfirmLeaveRoomId(null)}
+                          >
+                            Cancel
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="danger"
+                            disabled={leavingRoomId === r.id}
+                            onClick={async () => {
+                              setLeavingRoomId(r.id);
+                              try {
+                                await onLeaveRoom(r);
+                                setConfirmLeaveRoomId(null);
+                              } catch (err) {
+                                toast.error(err instanceof Error ? err.message : 'Failed to leave room');
+                              } finally {
+                                setLeavingRoomId(null);
+                              }
+                            }}
+                          >
+                            {leavingRoomId === r.id ? '...' : 'Leave'}
+                          </Button>
+                        </div>
+                      </div>
                     ) : null}
-                  </button>
+                  </div>
                 );
               })}
             </div>

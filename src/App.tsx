@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
+  ChevronDown,
   Clock,
+  DoorOpen,
   HandCoins,
   Home,
   LayoutDashboard,
@@ -21,6 +23,7 @@ import { HistoryView } from './components/HistoryView';
 import { LoansView } from './components/LoansView';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 import { RoomManagementView } from './components/RoomManagementView';
+import { RoomsModal } from './components/RoomsModal';
 import { Button } from './components/ui/primitives';
 import { UpiPayModal, type UpiPaymentTarget } from './components/UpiPayModal';
 import { AVATAR_PALETTE, createInitialDemoState, ROOM_COVER_ASSET, type DemoState } from './lib/demoData';
@@ -34,6 +37,7 @@ import {
   deleteExpenseFromFirestore,
   ensureUserProfile,
   joinRoomByInviteCode,
+  leaveRoomInFirestore,
   recordLoanRepaymentInFirestore,
   removeMemberFromRoom,
   subscribeRoomData,
@@ -63,6 +67,28 @@ import type {
 type ActiveTab = 'dashboard' | 'balances' | 'loans' | 'history' | 'room';
 
 const DEMO_STORAGE_KEY = 'roomsplit_demo_state_v1';
+const DEMO_ACTIVE_KEY = 'roomsplit_demo_active_v1';
+const ACTIVE_ROOM_KEY_PREFIX = 'roomsplit_active_room_';
+
+function getSavedActiveRoom(uid: string): string {
+  try {
+    return localStorage.getItem(`${ACTIVE_ROOM_KEY_PREFIX}${uid}`) || '';
+  } catch {
+    return '';
+  }
+}
+
+function saveActiveRoomLocally(uid: string, roomId: string): void {
+  try {
+    if (roomId) {
+      localStorage.setItem(`${ACTIVE_ROOM_KEY_PREFIX}${uid}`, roomId);
+    } else {
+      localStorage.removeItem(`${ACTIVE_ROOM_KEY_PREFIX}${uid}`);
+    }
+  } catch {
+    // ignore storage quota
+  }
+}
 
 function loadDemoState(): DemoState {
   try {
@@ -86,7 +112,14 @@ function RoomSplitApp() {
 
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
-  const [isDemoMode, setIsDemoMode] = useState<boolean>(autostart);
+  const [isDemoMode, setIsDemoMode] = useState<boolean>(() => {
+    if (autostart) return true;
+    try {
+      return localStorage.getItem(DEMO_ACTIVE_KEY) === 'true';
+    } catch {
+      return false;
+    }
+  });
   const [demoState, setDemoState] = useState<DemoState>(() => loadDemoState());
 
   // Firestore synced state
@@ -100,7 +133,26 @@ function RoomSplitApp() {
 
   const [activeTab, setActiveTab] = useState<ActiveTab>('dashboard');
   const [addExpenseOpen, setAddExpenseOpen] = useState(false);
+  const [roomsModalOpen, setRoomsModalOpen] = useState(false);
   const [upiTarget, setUpiTarget] = useState<UpiPaymentTarget | null>(null);
+
+  const enterDemoMode = () => {
+    try {
+      localStorage.setItem(DEMO_ACTIVE_KEY, 'true');
+    } catch {
+      // ignore storage errors
+    }
+    setIsDemoMode(true);
+  };
+
+  const exitDemoMode = () => {
+    try {
+      localStorage.removeItem(DEMO_ACTIVE_KEY);
+    } catch {
+      // ignore storage errors
+    }
+    setIsDemoMode(false);
+  };
 
   // Save demo state deterministically
   useEffect(() => {
@@ -113,28 +165,51 @@ function RoomSplitApp() {
     }
   }, [demoState, isDemoMode]);
 
-  // Firebase Auth listener
+  // Firebase Auth listener (await authStateReady so persisted sessions resolve before first screen)
   useEffect(() => {
-    const unsub = onAuthStateChanged(auth, async (nextUser) => {
-      setUser(nextUser);
-      setAuthReady(true);
-      if (nextUser) {
-        setIsDemoMode(false);
-        try {
-          const profile = await ensureUserProfile(nextUser);
-          if (profile.activeRoomId) {
-            setFbActiveRoomId(profile.activeRoomId);
-          }
-        } catch {
-          // handled via handleFirestoreError if fatal
-        }
-      } else {
-        setFbRooms([]);
-        setFbActiveRoomId('');
-        setFbRoomsLoaded(false);
+    let mounted = true;
+    let unsub: (() => void) | undefined;
+
+    (async () => {
+      try {
+        await auth.authStateReady();
+      } catch {
+        // continue with listener
       }
-    });
-    return unsub;
+      if (!mounted) return;
+
+      unsub = onAuthStateChanged(auth, async (nextUser) => {
+        if (!mounted) return;
+        setUser(nextUser);
+        setAuthReady(true);
+        if (nextUser) {
+          exitDemoMode();
+          const cachedRoom = getSavedActiveRoom(nextUser.uid);
+          if (cachedRoom) {
+            setFbActiveRoomId((prev) => prev || cachedRoom);
+          }
+          try {
+            const profile = await ensureUserProfile(nextUser);
+            const targetRoom = profile.activeRoomId || cachedRoom;
+            if (targetRoom) {
+              setFbActiveRoomId(targetRoom);
+              saveActiveRoomLocally(nextUser.uid, targetRoom);
+            }
+          } catch {
+            // handled via handleFirestoreError if fatal
+          }
+        } else {
+          setFbRooms([]);
+          setFbActiveRoomId('');
+          setFbRoomsLoaded(false);
+        }
+      });
+    })();
+
+    return () => {
+      mounted = false;
+      unsub?.();
+    };
   }, []);
 
   // Subscribe to user's rooms when authenticated
@@ -144,8 +219,12 @@ function RoomSplitApp() {
       setFbRooms(rooms);
       setFbRoomsLoaded(true);
       setFbActiveRoomId((prev) => {
+        const cached = getSavedActiveRoom(user.uid);
         if (prev && rooms.some((r) => r.id === prev)) return prev;
-        return rooms[0]?.id ?? '';
+        if (cached && rooms.some((r) => r.id === cached)) return cached;
+        const fallback = rooms[0]?.id ?? '';
+        saveActiveRoomLocally(user.uid, fallback);
+        return fallback;
       });
     });
     return unsub;
@@ -276,7 +355,7 @@ function RoomSplitApp() {
           }
         }}
         onEnterDemo={() => {
-          setIsDemoMode(true);
+          enterDemoMode();
           toast.success('Entered Koramangala 4BHK demo room');
         }}
         onCreateRoom={async () => undefined}
@@ -294,7 +373,7 @@ function RoomSplitApp() {
         userDisplayName={user.displayName || user.email?.split('@')[0] || ''}
         onGoogleSignIn={async () => undefined}
         onEmailAuth={async () => undefined}
-        onEnterDemo={() => setIsDemoMode(true)}
+        onEnterDemo={() => enterDemoMode()}
         onCreateRoom={async ({ roomName, memberName, upiId }) => {
           const roomId = await createRoomInFirestore({
             user,
@@ -303,6 +382,7 @@ function RoomSplitApp() {
             creatorName: memberName,
             creatorUpiId: upiId,
           });
+          saveActiveRoomLocally(user.uid, roomId);
           setFbActiveRoomId(roomId);
           toast.success(`Created ${roomName}`);
         }}
@@ -313,6 +393,7 @@ function RoomSplitApp() {
             memberName,
             upiId,
           });
+          saveActiveRoomLocally(user.uid, roomId);
           setFbActiveRoomId(roomId);
           toast.success('Joined room');
         }}
@@ -630,6 +711,7 @@ function RoomSplitApp() {
         settlementsByRoom: { ...prev.settlementsByRoom, [id]: [] },
         loansByRoom: { ...prev.loansByRoom, [id]: [] },
       }));
+      toast.success(`Created ${name}`);
       return;
     }
     if (!user) return;
@@ -640,7 +722,9 @@ function RoomSplitApp() {
       creatorName: currentMember.name,
       creatorUpiId: currentMember.upiId,
     });
+    saveActiveRoomLocally(user.uid, roomId);
     setFbActiveRoomId(roomId);
+    toast.success(`Created ${name}`);
   };
 
   const handleJoinRoom = async (code: string) => {
@@ -650,7 +734,70 @@ function RoomSplitApp() {
       inviteCode: code,
       memberName: user.displayName || user.email?.split('@')[0] || 'Roommate',
     });
+    saveActiveRoomLocally(user.uid, roomId);
     setFbActiveRoomId(roomId);
+    toast.success('Joined room');
+  };
+
+  const handleSelectAndEnterRoom = async (roomId: string) => {
+    if (isDemoMode) {
+      setDemoState((prev) => ({ ...prev, activeRoomId: roomId }));
+    } else if (user) {
+      saveActiveRoomLocally(user.uid, roomId);
+      setFbActiveRoomId(roomId);
+      await updateActiveRoomForUser(user.uid, roomId).catch(() => undefined);
+    }
+    setActiveTab('dashboard');
+  };
+
+  const handleLeaveRoom = async (room: Room) => {
+    const remaining = rooms.filter((r) => r.id !== room.id);
+    const nextRoomId = remaining[0]?.id ?? '';
+
+    if (isDemoMode) {
+      if (remaining.length === 0) {
+        const fresh = createInitialDemoState();
+        setDemoState(fresh);
+        toast.success(`Left "${room.name}". Restored sample rooms.`);
+        return;
+      }
+      setDemoState((prev) => {
+        const nextMembers = { ...prev.membersByRoom };
+        const nextExpenses = { ...prev.expensesByRoom };
+        const nextSettlements = { ...prev.settlementsByRoom };
+        const nextLoans = { ...prev.loansByRoom };
+        const nextCurrentMember = { ...prev.currentMemberIdByRoom };
+        delete nextMembers[room.id];
+        delete nextExpenses[room.id];
+        delete nextSettlements[room.id];
+        delete nextLoans[room.id];
+        delete nextCurrentMember[room.id];
+        return {
+          ...prev,
+          rooms: remaining,
+          activeRoomId: prev.activeRoomId === room.id ? nextRoomId : prev.activeRoomId,
+          membersByRoom: nextMembers,
+          expensesByRoom: nextExpenses,
+          settlementsByRoom: nextSettlements,
+          loansByRoom: nextLoans,
+          currentMemberIdByRoom: nextCurrentMember,
+        };
+      });
+      toast.success(`Left "${room.name}"`);
+      return;
+    }
+
+    if (!user) return;
+    await leaveRoomInFirestore({
+      uid: user.uid,
+      room,
+      nextActiveRoomId: nextRoomId,
+    });
+    saveActiveRoomLocally(user.uid, nextRoomId);
+    if (fbActiveRoomId === room.id) {
+      setFbActiveRoomId(nextRoomId);
+    }
+    toast.success(`Left "${room.name}"`);
   };
 
   const handleAddMember = async ({ name, upiId }: { name: string; upiId?: string }) => {
@@ -749,12 +896,12 @@ function RoomSplitApp() {
     <div className="min-h-screen roomsplit-backdrop text-zinc-100 pb-28 md:pb-24">
       {/* Top Navigation Bar (Strict 3-zone contract on desktop, compact 48px on mobile) */}
       <header className="sticky top-0 z-30 h-12 md:h-16 border-b border-white/[0.08] bg-[#07090E]/85 backdrop-blur-xl">
-        <div className="max-w-7xl mx-auto h-full px-4 sm:px-6 flex items-center justify-between gap-8">
+        <div className="max-w-7xl mx-auto h-full px-3 sm:px-6 flex items-center justify-between gap-2 sm:gap-8">
           {/* Zone 1: Brand Wordmark only */}
           <button
             type="button"
             onClick={() => setActiveTab('dashboard')}
-            className="cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400 rounded-lg"
+            className="cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400 rounded-lg shrink-0"
             aria-label="RoomSplit Home"
           >
             <BrandLogo />
@@ -782,17 +929,32 @@ function RoomSplitApp() {
             })}
           </nav>
 
-          {/* Zone 3: Install & session action */}
-          <div className="shrink-0 flex items-center gap-2">
+          {/* Zone 3: Room switcher, Install & session action */}
+          <div className="shrink-0 flex items-center gap-1.5 sm:gap-2">
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              className="px-2.5 sm:px-3"
+              onClick={() => setRoomsModalOpen(true)}
+              aria-label={`Switch rooms (${rooms.length} available)`}
+            >
+              <DoorOpen className="h-3.5 w-3.5 text-teal-400 shrink-0" />
+              <span className="hidden sm:inline max-w-[140px] truncate">{activeRoom.name}</span>
+              <span className="sm:hidden">Rooms</span>
+              <span className="font-mono-num text-xs text-teal-300">({rooms.length})</span>
+              <ChevronDown className="h-3.5 w-3.5 text-zinc-400 shrink-0" />
+            </Button>
             <PWAInstallButton variant="compact" />
             {isDemoMode ? (
               <Button
                 size="sm"
                 variant="secondary"
-                onClick={() => setIsDemoMode(false)}
+                onClick={() => exitDemoMode()}
+                aria-label="Sign In"
               >
                 <Home className="h-3.5 w-3.5 text-teal-400" />
-                <span>Sign In</span>
+                <span className="hidden sm:inline">Sign In</span>
               </Button>
             ) : (
               <Button
@@ -802,7 +964,7 @@ function RoomSplitApp() {
                 aria-label="Sign out"
               >
                 <LogOut className="h-3.5 w-3.5" />
-                <span>Sign Out</span>
+                <span className="hidden sm:inline">Sign Out</span>
               </Button>
             )}
           </div>
@@ -815,6 +977,7 @@ function RoomSplitApp() {
           <DashboardView
             currency={currency}
             roomName={activeRoom.name}
+            roomCount={rooms.length}
             currentMember={currentMember}
             memberMap={memberMap}
             summary={balanceSummary}
@@ -831,6 +994,7 @@ function RoomSplitApp() {
               })
             }
             onNavigateTab={(tab) => setActiveTab(tab)}
+            onOpenRoomsHub={() => setRoomsModalOpen(true)}
             onAddExpense={() => setAddExpenseOpen(true)}
           />
         ) : null}
@@ -875,17 +1039,12 @@ function RoomSplitApp() {
             activeRoom={activeRoom}
             members={members}
             currentMember={currentMember}
+            currentUid={user?.uid}
             isDemoMode={isDemoMode}
-            onSelectRoom={async (roomId) => {
-              if (isDemoMode) {
-                setDemoState((prev) => ({ ...prev, activeRoomId: roomId }));
-              } else if (user) {
-                setFbActiveRoomId(roomId);
-                await updateActiveRoomForUser(user.uid, roomId);
-              }
-            }}
+            onSelectRoom={handleSelectAndEnterRoom}
             onCreateRoom={handleCreateRoom}
             onJoinRoom={handleJoinRoom}
+            onLeaveRoom={handleLeaveRoom}
             onAddMember={handleAddMember}
             onUpdateMember={handleUpdateMember}
             onRemoveMember={handleRemoveMember}
@@ -955,6 +1114,19 @@ function RoomSplitApp() {
         onClose={() => setUpiTarget(null)}
         currency={currency}
         onConfirmPayment={handleConfirmUpiPayment}
+      />
+
+      <RoomsModal
+        open={roomsModalOpen}
+        onOpenChange={setRoomsModalOpen}
+        rooms={rooms}
+        activeRoomId={activeRoom.id}
+        currentUid={user?.uid}
+        isDemoMode={isDemoMode}
+        onEnterRoom={handleSelectAndEnterRoom}
+        onCreateRoom={handleCreateRoom}
+        onJoinRoom={handleJoinRoom}
+        onLeaveRoom={handleLeaveRoom}
       />
     </div>
   );

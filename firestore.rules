@@ -157,19 +157,38 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isVerified() && isValidId(roomId) && isValidRoom(incoming())
-        && incoming().createdBy == existing().createdBy
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          (request.auth.uid in existing().memberUids && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'currency', 'photoUrl', 'updatedAt'])) ||
-          (request.auth.uid in existing().memberUids && existing().createdBy == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt'])) ||
-          (!(request.auth.uid in existing().memberUids)
+          (incoming().createdBy == existing().createdBy
+            && request.auth.uid in existing().memberUids
+            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'currency', 'photoUrl', 'updatedAt'])) ||
+          (incoming().createdBy == existing().createdBy
+            && request.auth.uid in existing().memberUids
+            && existing().createdBy == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt'])) ||
+          (incoming().createdBy == existing().createdBy
+            && !(request.auth.uid in existing().memberUids)
             && incoming().memberUids.hasAll(existing().memberUids)
             && incoming().memberUids.size() == existing().memberUids.size() + 1
             && request.auth.uid in incoming().memberUids
             && incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt'])
-            && exists(/databases/$(database)/documents/roomInvites/$(existing().inviteCode)))
+            && exists(/databases/$(database)/documents/roomInvites/$(existing().inviteCode))) ||
+          (request.auth.uid in existing().memberUids
+            && !(request.auth.uid in incoming().memberUids)
+            && existing().memberUids.hasAll(incoming().memberUids)
+            && incoming().memberUids.size() == existing().memberUids.size() - 1
+            && incoming().memberUids.size() >= 1
+            && (
+              (incoming().createdBy == existing().createdBy && incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt'])) ||
+              (existing().createdBy == request.auth.uid
+                && incoming().createdBy in incoming().memberUids
+                && incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'createdBy', 'updatedAt']))
+            ))
         );
+      allow delete: if isVerified() && isValidId(roomId)
+        && request.auth.uid in existing().memberUids
+        && (existing().createdBy == request.auth.uid || existing().memberUids.size() == 1);
 
       match /members/{memberId} {
         allow get, list: if isRoomMember(roomId);
@@ -180,7 +199,9 @@ service cloud.firestore {
           && incoming().joinedAt == existing().joinedAt
           && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'upiId', 'avatarColor', 'uid']);
         allow delete: if isVerified() && isValidId(memberId) && isRoomMember(roomId)
-          && get(/databases/$(database)/documents/rooms/$(roomId)).data.createdBy == request.auth.uid;
+          && (get(/databases/$(database)/documents/rooms/$(roomId)).data.createdBy == request.auth.uid
+            || memberId == request.auth.uid
+            || existing().uid == request.auth.uid);
       }
 
       match /expenses/{expenseId} {

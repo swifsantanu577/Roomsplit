@@ -5,6 +5,7 @@ import {
   ArrowUpRight,
   Bell,
   ChevronRight,
+  DoorOpen,
   HandCoins,
   Receipt,
   Scale,
@@ -23,6 +24,7 @@ import type {
 interface DashboardViewProps {
   currency: string;
   roomName: string;
+  roomCount: number;
   currentMember: RoomMember;
   memberMap: Map<string, RoomMember>;
   summary: BalanceSummary;
@@ -31,12 +33,14 @@ interface DashboardViewProps {
   recentActivity: ActivityItem[];
   onOpenPayModal: (standing: RoommateNetStanding) => void;
   onNavigateTab: (tab: 'balances' | 'loans' | 'history' | 'room') => void;
+  onOpenRoomsHub: () => void;
   onAddExpense: () => void;
 }
 
 export function DashboardView({
   currency,
   roomName,
+  roomCount,
   currentMember,
   memberMap,
   summary,
@@ -45,6 +49,7 @@ export function DashboardView({
   recentActivity,
   onOpenPayModal,
   onNavigateTab,
+  onOpenRoomsHub,
   onAddExpense,
 }: DashboardViewProps) {
   const maxFlow = Math.max(summary.totalOwedToYou, summary.totalYouOwe, 1);
@@ -94,9 +99,21 @@ export function DashboardView({
         <GlassCard className="lg:col-span-7 p-5 sm:p-6 flex flex-col justify-between gap-4">
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div className="space-y-1">
-              <p className="text-xs font-medium text-zinc-400">
-                Your Balance · {roomName}
-              </p>
+              <div className="flex items-center gap-2.5 flex-wrap">
+                <p className="text-xs font-medium text-zinc-400">
+                  Your Balance · {roomName}
+                </p>
+                <button
+                  type="button"
+                  onClick={onOpenRoomsHub}
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-teal-300 hover:text-teal-200 cursor-pointer"
+                >
+                  <DoorOpen className="h-3.5 w-3.5" />
+                  <span>
+                    {roomCount} {roomCount === 1 ? 'Room' : 'Rooms'} · Switch
+                  </span>
+                </button>
+              </div>
               <div className="flex items-baseline gap-3 flex-wrap">
                 <h1 className={`font-display font-mono-num text-4xl sm:text-5xl font-bold tracking-tight ${netToneClass}`}>
                   {summary.netBalance > 0 ? '+' : ''}
