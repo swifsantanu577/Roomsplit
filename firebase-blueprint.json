@@ -1,0 +1,148 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user account profile and active room selection",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 254 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "upiId": { "type": "string", "maxLength": 100 },
+        "activeRoomId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "createdAt", "updatedAt"]
+    },
+    "RoomInvite": {
+      "title": "RoomInvite",
+      "description": "6-character invite code mapping to a room",
+      "type": "object",
+      "properties": {
+        "roomId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "roomName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["roomId", "roomName", "createdBy", "createdAt"]
+    },
+    "Room": {
+      "title": "Room",
+      "description": "Isolated flatmate room workspace",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "currency": { "type": "string", "minLength": 1, "maxLength": 6 },
+        "inviteCode": { "type": "string", "minLength": 6, "maxLength": 12, "pattern": "^[A-Z0-9]+$" },
+        "photoUrl": { "type": "string", "maxLength": 500 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "currency", "inviteCode", "createdBy", "memberUids", "createdAt", "updatedAt"]
+    },
+    "RoomMember": {
+      "title": "RoomMember",
+      "description": "Member profile inside a room including UPI ID",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "upiId": { "type": "string", "maxLength": 100 },
+        "avatarColor": { "type": "string", "maxLength": 20 },
+        "role": { "type": "string", "enum": ["admin", "member"] },
+        "joinedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "avatarColor", "role", "joinedAt"]
+    },
+    "Expense": {
+      "title": "Expense",
+      "description": "Consumption-only shared expense with explicit participant splits",
+      "type": "object",
+      "properties": {
+        "roomId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "payerMemberId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "amount": { "type": "number" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "category": { "type": "string", "enum": ["Grocery", "Vegetables", "Non-Veg", "Dairy", "Snacks", "Household", "Bill", "Other"] },
+        "date": { "type": "string", "maxLength": 20 },
+        "photoUrl": { "type": "string", "maxLength": 150000 },
+        "participantIds": { "type": "array" },
+        "splits": { "type": "array" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["roomId", "payerMemberId", "amount", "title", "category", "date", "participantIds", "splits", "createdBy", "createdAt", "updatedAt"]
+    },
+    "Settlement": {
+      "title": "Settlement",
+      "description": "Full or partial UPI settlement between two roommates",
+      "type": "object",
+      "properties": {
+        "roomId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fromMemberId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "toMemberId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "amount": { "type": "number" },
+        "date": { "type": "string", "maxLength": 20 },
+        "note": { "type": "string", "maxLength": 160 },
+        "upiApp": { "type": "string", "maxLength": 30 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["roomId", "fromMemberId", "toMemberId", "amount", "date", "createdBy", "createdAt"]
+    },
+    "Loan": {
+      "title": "Loan",
+      "description": "Personal loan or borrow tracked inside room global balances",
+      "type": "object",
+      "properties": {
+        "roomId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "lenderMemberId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "borrowerMemberId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "amount": { "type": "number" },
+        "date": { "type": "string", "maxLength": 20 },
+        "reason": { "type": "string", "maxLength": 160 },
+        "status": { "type": "string", "enum": ["pending", "partial", "settled"] },
+        "repaidAmount": { "type": "number" },
+        "repayments": { "type": "array" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["roomId", "lenderMemberId", "borrowerMemberId", "amount", "date", "status", "repaidAmount", "repayments", "createdBy", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user account profile"
+    },
+    "/roomInvites/{inviteCode}": {
+      "schema": { "$ref": "#/entities/RoomInvite" },
+      "description": "Invite code lookup for joining rooms"
+    },
+    "/rooms/{roomId}": {
+      "schema": { "$ref": "#/entities/Room" },
+      "description": "Room metadata and access control membership list"
+    },
+    "/rooms/{roomId}/members/{memberId}": {
+      "schema": { "$ref": "#/entities/RoomMember" },
+      "description": "Roommates in a specific room"
+    },
+    "/rooms/{roomId}/expenses/{expenseId}": {
+      "schema": { "$ref": "#/entities/Expense" },
+      "description": "Consumption-based expenses in a room"
+    },
+    "/rooms/{roomId}/settlements/{settlementId}": {
+      "schema": { "$ref": "#/entities/Settlement" },
+      "description": "Recorded partial or full settlements in a room"
+    },
+    "/rooms/{roomId}/loans/{loanId}": {
+      "schema": { "$ref": "#/entities/Loan" },
+      "description": "Loans and borrows between roommates in a room"
+    }
+  }
+}

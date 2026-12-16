@@ -1,0 +1,6 @@
+{
+  "name": "RoomSplit",
+  "description": "Consumption-based roommate expense splitting, shared loans, and instant UPI settlements built for Indian flatmates.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
